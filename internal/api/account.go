@@ -159,10 +159,12 @@ var settingKeys = map[string]bool{
 	"notif_public_status":  true, // status mana yang dikirim ke channel publik (default: success)
 	// Saldo pelanggan via PanWallet (server yang sama): URL + token produk,
 	// dan potongan harga kalau pelanggan bayar pakai saldo (0 = diskon mati).
-	"panwallet_url":   true,
-	"panwallet_token": true,
-	"panwallet_bot":   true, // username bot Telegram PanWallet (satu-satunya tempat top-up)
-	"diskon_saldo":    true,
+	"panwallet_url":       true,
+	"panwallet_token":     true,
+	"panwallet_bot":       true, // username bot Telegram PanWallet (satu-satunya tempat top-up)
+	"panwallet_aktif":     true, // "1"/"0" — matikan pembayaran saldo tanpa hapus config
+	"panwallet_min_topup": true, // info minimal top-up ke pelanggan (Rp)
+	"diskon_saldo":        true,
 }
 
 // tambahKey: buat/upsert API key client (admin only).

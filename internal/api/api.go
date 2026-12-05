@@ -354,6 +354,7 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/status", a.auth(false, a.status))
 	// Saldo pelanggan di PanWallet + harga kalau bayar pakai saldo (bot: tombol pilihan bayar).
 	mux.HandleFunc("GET /api/v1/saldo", a.auth(false, a.panwalletSaldo))
+	mux.HandleFunc("GET /api/v1/panwallet/check", a.auth(true, a.panwalletCheck))
 	mux.HandleFunc("GET /api/v1/report", a.auth(false, a.report))
 	mux.HandleFunc("GET /api/v1/maintenance", a.auth(false, a.maintenance))
 	mux.HandleFunc("GET /api/v1/cookie-status", a.auth(false, a.cookieStatus)) // bot TG poll

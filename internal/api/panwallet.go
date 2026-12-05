@@ -21,6 +21,13 @@ const settingDiskonSaldo = "diskon_saldo"
 // Bot toko TIDAK pernah bikin top-up sendiri: semua arah top-up ke bot ini.
 const settingPanwalletBot = "panwallet_bot"
 
+// settingPanwalletAktif = "1"/"0" — matikan pembayaran saldo tanpa menghapus config.
+const settingPanwalletAktif = "panwallet_aktif"
+
+// settingPanwalletMinTopup = batas minimal top-up untuk info ke pelanggan
+// (aturan tetap di PanWallet; ini supaya pesan & panel bisa disesuaikan).
+const settingPanwalletMinTopup = "panwallet_min_topup"
+
 // panwalletBotDefault dipakai kalau setting & env kosong.
 const panwalletBotDefault = "panwalletbot"
 
@@ -40,6 +47,37 @@ func (a *API) panwalletBotUsername() string {
 	return strings.TrimPrefix(user, "@")
 }
 
+// panwalletAktif: pembayaran saldo aktif? (default aktif kalau setting kosong)
+func (a *API) panwalletAktif() bool {
+	v := strings.ToLower(strings.TrimSpace(a.store.GetSetting(settingPanwalletAktif, "")))
+	switch v {
+	case "0", "false", "off", "no":
+		return false
+	}
+	return true
+}
+
+// minTopup: batas minimal top-up untuk info ke pelanggan (default 25.000).
+func (a *API) minTopup() int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(a.store.GetSetting(settingPanwalletMinTopup, "")), 10, 64)
+	if err != nil || n <= 0 {
+		return minTopupPanwallet
+	}
+	return n
+}
+
+// diskonUntukItem: override diskon per item katalog menang atas setting global.
+func (a *API) diskonUntukItem(it *db.CatalogItem) int64 {
+	if it == nil {
+		return 0
+	}
+	setting := a.diskonSaldo()
+	if it.DiskonSaldo > 0 {
+		setting = it.DiskonSaldo
+	}
+	return hitungDiskon(it.HargaJual, it.HargaMax, setting)
+}
+
 // panwalletBotURL tautan bot saldo (satu-satunya tempat top-up).
 func (a *API) panwalletBotURL() string {
 	return "https://t.me/" + a.panwalletBotUsername()
@@ -53,7 +91,7 @@ func (a *API) pesanTopup(kurang int64) string {
 	if kurang > 0 {
 		pesan = fmt.Sprintf("Saldo kurang Rp %d. ", kurang) + pesan
 	}
-	return pesan + fmt.Sprintf(" Minimal top up Rp %d. Saldo tidak bisa diuangkan.", minTopupPanwallet)
+	return pesan + fmt.Sprintf(" Minimal top up Rp %d. Saldo tidak bisa diuangkan.", a.minTopup())
 }
 
 // SaldoKurangError: saldo tidak cukup untuk bayar order ini.
@@ -151,13 +189,28 @@ func (a *API) saldoWallet(clientID string) (PanwalletWallet, error) {
 // menghitung harga setelah diskon.
 func (a *API) panwalletSaldo(w http.ResponseWriter, r *http.Request) {
 	cid := a.clientID(r)
+	if !a.panwalletAktif() {
+		writeJSON(w, 200, map[string]any{
+			"client_id":   cid,
+			"aktif":       false,
+			"terdaftar":   false,
+			"alasan":      "pembayaran saldo sedang dinonaktifkan admin",
+			"topup_bot":   "@" + a.panwalletBotUsername(),
+			"topup_url":   a.panwalletBotURL(),
+			"min_topup":   a.minTopup(),
+			"topup_pesan": a.pesanTopup(0),
+		})
+		return
+	}
 	if _, _, ok := panwalletIdentitas(cid); !ok {
 		writeJSON(w, 200, map[string]any{
 			"client_id":   cid,
+			"aktif":       true,
 			"terdaftar":   false,
 			"alasan":      "identitas ini tidak punya padanan di PanWallet",
 			"topup_bot":   "@" + a.panwalletBotUsername(),
 			"topup_url":   a.panwalletBotURL(),
+			"min_topup":   a.minTopup(),
 			"topup_pesan": a.pesanTopup(0),
 		})
 		return
@@ -170,10 +223,12 @@ func (a *API) panwalletSaldo(w http.ResponseWriter, r *http.Request) {
 			// WhatsApp/email belum ditautkan ke wallet mana pun.
 			writeJSON(w, 200, map[string]any{
 				"client_id":   cid,
+				"aktif":       true,
 				"terdaftar":   false,
 				"alasan":      "belum ditautkan ke PanWallet — daftar/ikat dulu lewat bot saldo",
 				"topup_bot":   "@" + a.panwalletBotUsername(),
 				"topup_url":   a.panwalletBotURL(),
+				"min_topup":   a.minTopup(),
 				"topup_pesan": a.pesanTopup(0),
 			})
 			return
@@ -184,6 +239,7 @@ func (a *API) panwalletSaldo(w http.ResponseWriter, r *http.Request) {
 
 	out := map[string]any{
 		"client_id":      cid,
+		"aktif":          true,
 		"terdaftar":      true,
 		"public_id":      wallet.PublicID,
 		"wallet_user_id": wallet.WalletUserID,
@@ -194,7 +250,7 @@ func (a *API) panwalletSaldo(w http.ResponseWriter, r *http.Request) {
 		// Top-up HANYA di bot Telegram PanWallet — bot toko tidak bikin QRIS saldo.
 		"topup_bot":   "@" + a.panwalletBotUsername(),
 		"topup_url":   a.panwalletBotURL(),
-		"min_topup":   minTopupPanwallet,
+		"min_topup":   a.minTopup(),
 		"topup_pesan": a.pesanTopup(0),
 	}
 
@@ -202,7 +258,7 @@ func (a *API) panwalletSaldo(w http.ResponseWriter, r *http.Request) {
 	catalogID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("catalog_id")), 10, 64)
 	if catalogID > 0 {
 		if it, err := a.store.GetCatalog(catalogID); err == nil {
-			diskon := hitungDiskon(it.HargaJual, it.HargaMax, a.diskonSaldo())
+			diskon := a.diskonUntukItem(it)
 			bayar := it.HargaJual - diskon
 			kurang := int64(0)
 			if wallet.Available < bayar {
@@ -221,12 +277,36 @@ func (a *API) panwalletSaldo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// panwalletCheck (admin): uji URL PanWallet + validitas token produk.
+// Dipakai tombol "Test koneksi" di panel — tanpa menyentuh saldo siapa pun.
+func (a *API) panwalletCheck(w http.ResponseWriter, r *http.Request) {
+	health, tokenOK, err := a.pwClient.Ping(a.store)
+	out := map[string]any{
+		"ok":       err == nil && health == http.StatusOK && tokenOK,
+		"health":   health,
+		"token_ok": tokenOK,
+	}
+	if err != nil {
+		out["pesan"] = err.Error()
+	} else if health != http.StatusOK {
+		out["pesan"] = fmt.Sprintf("PanWallet menjawab HTTP %d di /healthz", health)
+	} else if !tokenOK {
+		out["pesan"] = "token produk ditolak (HTTP 401) — buat ulang API key produk di panel PanWallet"
+	} else {
+		out["pesan"] = "PanWallet terhubung, token produk valid"
+	}
+	writeJSON(w, 200, out)
+}
+
 // saldoHold membuat hold untuk satu order lalu menyimpannya di order.
 //
 // Dipanggil SEBELUM order masuk antre: saldo tidak cukup = order tidak dibuat.
 // Harga yang ditagih = harga_jual - diskon (diskon dihitung di sini juga,
 // hasilnya sama dengan yang dijanjikan endpoint saldo).
 func (a *API) saldoHold(o *db.Order) error {
+	if !a.panwalletAktif() {
+		return fmt.Errorf("pembayaran saldo sedang dinonaktifkan admin — pilih QRIS")
+	}
 	wallet, err := a.saldoWallet(o.ClientID)
 	if err != nil {
 		var pe *PanwalletError
@@ -240,6 +320,9 @@ func (a *API) saldoHold(o *db.Order) error {
 	}
 
 	diskon := hitungDiskon(o.HargaJual, o.Modal, a.diskonSaldo())
+	if it, err := a.store.GetCatalog(o.CatalogID); err == nil {
+		diskon = a.diskonUntukItem(it)
+	}
 	bayar := o.HargaJual - diskon
 	if bayar <= 0 {
 		return fmt.Errorf("harga paket tidak valid untuk bayar saldo")

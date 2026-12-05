@@ -98,6 +98,38 @@ func (c *PanwalletClient) liveCfg(store *db.Store) PanwalletConfig {
 	}
 }
 
+// Ping cek PanWallet tanpa menyentuh saldo: /healthz (tanpa token) + satu
+// request ber-token ke wallet dummy.
+//
+// 404 = token diterima (wallet tidak ada), 401 = token salah. Dipakai tombol
+// "Test koneksi" di panel admin.
+func (c *PanwalletClient) Ping(store *db.Store) (health int, tokenOK bool, err error) {
+	cfg := c.liveCfg(store)
+	if !cfg.Enabled() {
+		return 0, false, fmt.Errorf("PanWallet URL/token belum diisi")
+	}
+	resp, err := c.http.Get(cfg.BaseURL + "/healthz")
+	if err != nil {
+		return 0, false, fmt.Errorf("hubungi PanWallet: %w", err)
+	}
+	health = resp.StatusCode
+	_ = resp.Body.Close()
+
+	req, err := http.NewRequest(http.MethodGet,
+		cfg.BaseURL+"/v1/wallets/00000000-0000-0000-0000-000000000000", nil)
+	if err != nil {
+		return health, false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+cfg.Token)
+	resp2, err := c.http.Do(req)
+	if err != nil {
+		return health, false, fmt.Errorf("cek token: %w", err)
+	}
+	defer resp2.Body.Close()
+	tokenOK = resp2.StatusCode != http.StatusUnauthorized
+	return health, tokenOK, nil
+}
+
 // do mengirim satu request JSON dan men-decode jawaban ke target.
 //
 // idemKey kosong = tanpa header Idempotency-Key.

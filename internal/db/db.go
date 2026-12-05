@@ -37,7 +37,7 @@ func Open(path string) (*Store, error) {
 		"PRAGMA journal_mode=WAL",
 		"PRAGMA busy_timeout=5000",
 		"PRAGMA foreign_keys=ON",
-		"PRAGMA wal_autocheckpoint=1000",  // checkpoint tiap ~1000 halaman WAL
+		"PRAGMA wal_autocheckpoint=1000", // checkpoint tiap ~1000 halaman WAL
 		"PRAGMA synchronous=NORMAL",      // WAL: fsync per checkpoint, bukan per transaksi
 	} {
 		if _, err := d.Exec(p); err != nil {
@@ -59,6 +59,8 @@ func Open(path string) (*Store, error) {
 	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN diskon INTEGER NOT NULL DEFAULT 0")
 	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN hold_id TEXT")
 	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN hold_done INTEGER NOT NULL DEFAULT 0")
+	// diskon_saldo per item katalog: override diskon bayar saldo (0 = global).
+	_, _ = d.Exec("ALTER TABLE catalog ADD COLUMN diskon_saldo INTEGER NOT NULL DEFAULT 0")
 	// client_ip versi lama (dipakai limit IP sebelum ini) — dibuang.
 	_, _ = d.Exec("ALTER TABLE orders DROP COLUMN client_ip")
 	return &Store{DB: d, path: path}, nil

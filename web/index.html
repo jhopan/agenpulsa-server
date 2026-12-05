@@ -170,6 +170,7 @@ label{font-size:13px;color:#344054;font-weight:700;display:block;margin:12px 0 4
 <div><label>Provider (operator paket - dari isipulsa, jangan diubah)</label><input id="kOperator" style="width:100%" placeholder="misal: Telkomsel (Ilmupedia)"><div><small style="color:#667085">Dipakai guard: nomor user dicek sebelum order - XL masuk paket Telkomsel = dibatalkan otomatis.</small></div></div>
 <div><label>Harga modal (dari isipulsa)</label><input id="kMax" type="number" style="width:100%" placeholder="13749"></div>
 <div><label>Harga jual</label><input id="kJual" type="number" style="width:100%" placeholder="16000"></div>
+<div><label>Diskon saldo (Rp) <small>0 = pakai global</small></label><input id="kDiskon" type="number" min="0" step="500" style="width:100%" placeholder="0"></div>
 </div>
 <label style="display:flex;align-items:center;gap:8px;margin-top:12px"><input type="checkbox" id="kAktif" checked style="width:auto"> Aktif</label>
 <div class="btnrow">
@@ -181,7 +182,7 @@ label{font-size:13px;color:#344054;font-weight:700;display:block;margin:12px 0 4
 <div class="card">
 <h2>Daftar Katalog</h2>
 <table id="catalog">
-<tr><th>#</th><th>Label</th><th>Tab</th><th>Voucher</th><th>Provider</th><th class="money">Modal</th><th class="money">Harga Jual</th><th></th></tr>
+<tr><th>#</th><th>Label</th><th>Tab</th><th>Voucher</th><th>Provider</th><th class="money">Modal</th><th class="money">Harga Jual</th><th class="money">Diskon Saldo</th><th></th></tr>
 <tbody></tbody>
 </table>
 <p><small>Klik <b>Edit</b> untuk mengubah - data masuk ke form atas.</small></p>
@@ -307,21 +308,26 @@ label{font-size:13px;color:#344054;font-weight:700;display:block;margin:12px 0 4
 <div><label>Paypan token (Bearer, scope order)</label><input id="sPaypanToken" style="width:100%" placeholder="pp_xxxxxxxx"></div>
 </div>
 <div class="grid2">
-<div><label>PanWallet URL (saldo pelanggan)</label><input id="sPanwalletUrl" style="width:100%" placeholder="http://127.0.0.1:8090"></div>
-<div><label>PanWallet token produk</label><input id="sPanwalletToken" style="width:100%" placeholder="pw_live_xxxxxxxx"></div>
-</div>
-<div class="grid2">
-<div><label>Bot Telegram PanWallet (top-up)</label><input id="sPanwalletBot" style="width:100%" placeholder="panwalletbot"></div>
-<div><small>Semua top-up saldo diarahkan ke bot ini (t.me/&lt;username&gt;). Bot toko tidak pernah membuat QRIS top-up sendiri.</small></div>
-</div>
-<div class="grid2">
-<div><label>Diskon bayar saldo (Rp) <small>0 = diskon mati</small></label><input id="sDiskonSaldo" style="width:100%" type="number" min="0" step="500" placeholder="1000"></div>
-<div><small>Pelanggan yang bayar pakai saldo PanWallet dapat potongan ini. Potongan tidak pernah membuat harga menyentuh modal.</small></div>
-</div>
-<div class="grid2">
 <div><label>Jar cookie isipulsa</label><input id="sProfile" style="width:100%" disabled></div>
 <div></div>
 </div>
+</div>
+<div class="card">
+<h2>Saldo PanWallet <span class="badge success">pembayaran saldo</span></h2>
+<p><small>Saldo pelanggan disimpan di PanWallet (server ini hanya klien). Top-up HANYA lewat bot Telegram PanWallet — bot toko tidak pernah membuat QRIS top-up.</small></p>
+<div class="grid2">
+<div><label>PanWallet URL</label><input id="sPanwalletUrl" style="width:100%" placeholder="http://127.0.0.1:8090"></div>
+<div><label>PanWallet token produk</label><input id="sPanwalletToken" style="width:100%" placeholder="pw_live_xxxxxxxx"></div>
+<div><label>Bot Telegram PanWallet (top-up)</label><input id="sPanwalletBot" style="width:100%" placeholder="panwalletbot"></div>
+<div><label>Minimal top-up (Rp) <small>info ke pelanggan</small></label><input id="sPanwalletMin" style="width:100%" type="number" min="1000" step="1000" placeholder="25000"></div>
+<div><label>Diskon bayar saldo global (Rp) <small>0 = mati</small></label><input id="sDiskonSaldo" style="width:100%" type="number" min="0" step="500" placeholder="500"></div>
+<div><label style="display:flex;align-items:center;gap:8px;margin-top:24px"><input type="checkbox" id="sPanwalletAktif" style="width:auto" checked> Aktifkan pembayaran saldo</label></div>
+</div>
+<p><small>Diskon per item bisa dioverride di tab <b>Katalog</b> (kolom "Diskon saldo"); 0 = pakai global. Potongan tidak pernah membuat harga menyentuh modal.</small></p>
+<div class="btnrow">
+<button class="sec" onclick="cekPanwallet()">🧪 Test koneksi</button>
+</div>
+<div id="panwalletStatus" class="action-status" role="status" aria-live="polite"></div>
 </div>
 <div class="card">
 <h2>Channel Publik (Testimoni) <span class="badge">tanpa nomor HP</span></h2>
@@ -730,9 +736,9 @@ async function loadCatalog(){
   try{
     const its=await api('/api/v1/catalog?all=1');
     const tb=document.querySelector('#catalog tbody');tb.innerHTML='';
-    if(!(its||[]).length){tb.innerHTML='<tr><td colspan="8" class="empty">Belum ada katalog</td></tr>';return}
+    if(!(its||[]).length){tb.innerHTML='<tr><td colspan="9" class="empty">Belum ada katalog</td></tr>';return}
     (its||[]).forEach(it=>{
-      tb.insertAdjacentHTML('beforeend',`<tr><td>${it.id}</td><td>${esc(it.label)}</td><td>${esc(it.tab)}</td><td>${esc(it.voucher||'-')}</td><td><small style="color:#667085">${esc(it.operator||'-')}</small></td><td class="money">${rp(it.harga_max)}</td><td class="money"><b>${rp(it.harga_jual)}</b></td><td><button class="sec" onclick='editKatalog(${JSON.stringify(it).replaceAll("'", "&#39;")})'>Edit</button> <button class="del" onclick="hapusKatalog(${it.id})">Hapus</button></td></tr>`);
+      tb.insertAdjacentHTML('beforeend',`<tr><td>${it.id}</td><td>${esc(it.label)}</td><td>${esc(it.tab)}</td><td>${esc(it.voucher||'-')}</td><td><small style="color:#667085">${esc(it.operator||'-')}</small></td><td class="money">${rp(it.harga_max)}</td><td class="money"><b>${rp(it.harga_jual)}</b></td><td class="money">${it.diskon_saldo?rp(it.diskon_saldo):'-'}</td><td><button class="sec" onclick='editKatalog(${JSON.stringify(it).replaceAll("'", "&#39;")})'>Edit</button> <button class="del" onclick="hapusKatalog(${it.id})">Hapus</button></td></tr>`);
     });
   }catch(e){}
 }
@@ -740,13 +746,13 @@ function editKatalog(it){
   $('kID').value=it.id;$('kLabel').value=it.label;$('kTab').value=it.tab;
   $('kVoucher').value=it.voucher||'';$('kCari').value=it.cari||'';
   $('kOperator').value=it.operator||'';
-  $('kMax').value=it.harga_max;$('kJual').value=it.harga_jual;
+  $('kMax').value=it.harga_max;$('kJual').value=it.harga_jual;$('kDiskon').value=it.diskon_saldo||0;
   $('kAktif').checked=!!it.aktif;
   $('kFormJudul').textContent='Edit Katalog #'+it.id;
   $('tab-katalog').scrollIntoView({behavior:'smooth'});
 }
 function resetForm(){
-  ['kID','kLabel','kVoucher','kCari','kOperator','kMax','kJual'].forEach(i=>$(i).value='');
+  ['kID','kLabel','kVoucher','kCari','kOperator','kMax','kJual','kDiskon'].forEach(i=>$(i).value='');
   $('kTab').value='Paket Kuota';$('kAktif').checked=true;
   $('kFormJudul').textContent='Tambah Katalog';
 }
@@ -775,13 +781,14 @@ function pilihPaket(it){
   $('kOperator').value=it.operator||'';  // provider (guard nomor user)
   $('kMax').value=it.harga;
   $('kJual').value=Math.ceil(it.harga*1.15/100)*100; // saran markup 15%, dibulatkan ke 100
+  $('kDiskon').value=0; // 0 = pakai diskon saldo global
   $('kAktif').checked=true;
   $('kFormJudul').textContent='Tambah Katalog: '+it.nama;
   $('kFormJudul').scrollIntoView({behavior:'smooth'});
   flash('Paket dipilih ('+(it.operator||'provider?')+') - Label boleh diubah, jangan ubah Voucher/Nama asli/Provider.');
 }
 async function simpanKatalog(){
-  const body={label:$('kLabel').value.trim(),tab:$('kTab').value.trim()||'Paket Kuota',voucher:$('kVoucher').value.trim(),cari:$('kCari').value.trim(),operator:$('kOperator').value.trim(),harga_max:+$('kMax').value||0,harga_jual:+$('kJual').value||0,aktif:$('kAktif').checked};
+  const body={label:$('kLabel').value.trim(),tab:$('kTab').value.trim()||'Paket Kuota',voucher:$('kVoucher').value.trim(),cari:$('kCari').value.trim(),operator:$('kOperator').value.trim(),harga_max:+$('kMax').value||0,harga_jual:+$('kJual').value||0,diskon_saldo:+$('kDiskon').value||0,aktif:$('kAktif').checked};
   if(!body.label){actionStatus('catalogSaveStatus','Label wajib diisi.',1);return}
   const id=+$('kID').value;
   if(id)body.id=id;
@@ -878,6 +885,14 @@ async function simpanNama(){
   try{await api('/api/v1/account/username',{method:'POST',body:JSON.stringify({username:$('setNama').value})});flash('Nama akun disimpan');cekAkun()}
   catch(e){flash(e.message,1)}
 }
+async function cekPanwallet(){
+  const el=$('panwalletStatus');el.textContent='Mengecek PanWallet...';el.style.color='#667085';
+  try{
+    const r=await api('/api/v1/panwallet/check');
+    el.textContent=(r.ok?'✅ ':'⚠️ ')+(r.pesan||'');
+    el.style.color=r.ok?'#186a3b':'#b42318';
+  }catch(e){el.textContent='❌ '+e.message;el.style.color='#b42318'}
+}
 async function loadSet(){
   try{
     const s=await api('/api/v1/settings');
@@ -892,6 +907,8 @@ async function loadSet(){
     $('sPanwalletUrl').value=s.panwallet_url||'';
     $('sPanwalletToken').value=s.panwallet_token||'';
     $('sPanwalletBot').value=s.panwallet_bot||'';
+    $('sPanwalletAktif').checked=(s.panwallet_aktif||'1')!=='0';
+    $('sPanwalletMin').value=s.panwallet_min_topup||'25000';
     $('sDiskonSaldo').value=s.diskon_saldo||'';
     $('sProfile').value=s.cookie_file||'';
     $('setNama').value=s.isipulsa_username||'';
@@ -1074,6 +1091,8 @@ async function simpanSet(){
     if($('sPanwalletUrl').value.trim())body.panwallet_url=$('sPanwalletUrl').value.trim().replace(/\/+$/,'');
     if($('sPanwalletToken').value.trim())body.panwallet_token=$('sPanwalletToken').value.trim();
     if($('sPanwalletBot').value.trim())body.panwallet_bot=$('sPanwalletBot').value.trim().replace(/^@/,'');
+    body.panwallet_aktif=$('sPanwalletAktif').checked?'1':'0';
+    if($('sPanwalletMin').value)body.panwallet_min_topup=$('sPanwalletMin').value.trim();
     body.diskon_saldo=$('sDiskonSaldo').value.trim(); // kosong/0 = diskon mati
     if($('sBotToken').value.trim())body.bot_tg_token=$('sBotToken').value.trim();
     if($('sBotAdmin').value.trim())body.bot_admin_id=$('sBotAdmin').value.trim();

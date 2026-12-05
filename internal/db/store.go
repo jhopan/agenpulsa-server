@@ -33,11 +33,14 @@ type CatalogItem struct {
 	Operator  string `json:"operator"` // provider paket (guard nomor user)
 	HargaMax  int64  `json:"harga_max"`
 	HargaJual int64  `json:"harga_jual"`
-	Aktif     bool   `json:"aktif"`
+	// DiskonSaldo: override diskon bayar saldo untuk item ini (rupiah).
+	// 0 = pakai setting global `diskon_saldo`.
+	DiskonSaldo int64 `json:"diskon_saldo"`
+	Aktif       bool  `json:"aktif"`
 }
 
 func (s *Store) ListCatalog(onlyActive bool) ([]CatalogItem, error) {
-	q := "SELECT id,label,tab,cari,COALESCE(voucher,''),COALESCE(operator,''),harga_max,harga_jual,aktif FROM catalog"
+	q := "SELECT id,label,tab,cari,COALESCE(voucher,''),COALESCE(operator,''),harga_max,harga_jual,COALESCE(diskon_saldo,0),aktif FROM catalog"
 	if onlyActive {
 		q += " WHERE aktif=1"
 	}
@@ -51,7 +54,7 @@ func (s *Store) ListCatalog(onlyActive bool) ([]CatalogItem, error) {
 	for rows.Next() {
 		var it CatalogItem
 		var aktif int
-		if err := rows.Scan(&it.ID, &it.Label, &it.Tab, &it.Cari, &it.Voucher, &it.Operator, &it.HargaMax, &it.HargaJual, &aktif); err != nil {
+		if err := rows.Scan(&it.ID, &it.Label, &it.Tab, &it.Cari, &it.Voucher, &it.Operator, &it.HargaMax, &it.HargaJual, &it.DiskonSaldo, &aktif); err != nil {
 			return nil, err
 		}
 		it.Aktif = aktif == 1
@@ -63,8 +66,8 @@ func (s *Store) ListCatalog(onlyActive bool) ([]CatalogItem, error) {
 func (s *Store) GetCatalog(id int64) (*CatalogItem, error) {
 	var it CatalogItem
 	var aktif int
-	err := s.DB.QueryRow("SELECT id,label,tab,cari,COALESCE(voucher,''),COALESCE(operator,''),harga_max,harga_jual,aktif FROM catalog WHERE id=?", id).
-		Scan(&it.ID, &it.Label, &it.Tab, &it.Cari, &it.Voucher, &it.Operator, &it.HargaMax, &it.HargaJual, &aktif)
+	err := s.DB.QueryRow("SELECT id,label,tab,cari,COALESCE(voucher,''),COALESCE(operator,''),harga_max,harga_jual,COALESCE(diskon_saldo,0),aktif FROM catalog WHERE id=?", id).
+		Scan(&it.ID, &it.Label, &it.Tab, &it.Cari, &it.Voucher, &it.Operator, &it.HargaMax, &it.HargaJual, &it.DiskonSaldo, &aktif)
 	if err != nil {
 		return nil, err
 	}
@@ -77,13 +80,16 @@ func (s *Store) UpsertCatalog(it *CatalogItem) (int64, error) {
 	if it.Aktif {
 		aktif = 1
 	}
+	if it.DiskonSaldo < 0 {
+		it.DiskonSaldo = 0
+	}
 	if it.ID > 0 {
-		_, err := s.DB.Exec("UPDATE catalog SET label=?,tab=?,cari=?,voucher=?,operator=?,harga_max=?,harga_jual=?,aktif=? WHERE id=?",
-			it.Label, it.Tab, it.Cari, it.Voucher, it.Operator, it.HargaMax, it.HargaJual, aktif, it.ID)
+		_, err := s.DB.Exec("UPDATE catalog SET label=?,tab=?,cari=?,voucher=?,operator=?,harga_max=?,harga_jual=?,diskon_saldo=?,aktif=? WHERE id=?",
+			it.Label, it.Tab, it.Cari, it.Voucher, it.Operator, it.HargaMax, it.HargaJual, it.DiskonSaldo, aktif, it.ID)
 		return it.ID, err
 	}
-	r, err := s.DB.Exec("INSERT INTO catalog(label,tab,cari,voucher,operator,harga_max,harga_jual,aktif) VALUES(?,?,?,?,?,?,?,?)",
-		it.Label, it.Tab, it.Cari, it.Voucher, it.Operator, it.HargaMax, it.HargaJual, aktif)
+	r, err := s.DB.Exec("INSERT INTO catalog(label,tab,cari,voucher,operator,harga_max,harga_jual,diskon_saldo,aktif) VALUES(?,?,?,?,?,?,?,?,?)",
+		it.Label, it.Tab, it.Cari, it.Voucher, it.Operator, it.HargaMax, it.HargaJual, it.DiskonSaldo, aktif)
 	if err != nil {
 		return 0, err
 	}
@@ -320,7 +326,7 @@ func (s *Store) PopNextQueued() (*Order, error) {
 	}
 	defer tx.Rollback() // no-op kalau sudah commit
 
-	o, err := scanOrder(tx.QueryRow("SELECT "+orderCols+" FROM orders WHERE status='queued' ORDER BY id ASC LIMIT 1"))
+	o, err := scanOrder(tx.QueryRow("SELECT " + orderCols + " FROM orders WHERE status='queued' ORDER BY id ASC LIMIT 1"))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}

@@ -147,3 +147,78 @@ func TestSaldoKurangErrorMembawaAngka(t *testing.T) {
 		t.Errorf("Error() = %q, ingin %q", err.Error(), want)
 	}
 }
+
+// Diskon per item katalog menang atas setting global (0 = pakai global).
+func TestDiskonOverridePerItem(t *testing.T) {
+	store, err := db.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	a := &API{store: store}
+	_ = store.SetSetting(settingDiskonSaldo, "500")
+
+	global := &db.CatalogItem{HargaJual: 6500, HargaMax: 4550} // margin 1950
+	if got := a.diskonUntukItem(global); got != 500 {
+		t.Errorf("diskon global = %d, ingin 500", got)
+	}
+
+	lebih := &db.CatalogItem{HargaJual: 6500, HargaMax: 4550, DiskonSaldo: 1200}
+	if got := a.diskonUntukItem(lebih); got != 1200 {
+		t.Errorf("override item = %d, ingin 1200", got)
+	}
+
+	// override tetap dibatasi margin (tidak menyentuh modal)
+	mepet := &db.CatalogItem{HargaJual: 6500, HargaMax: 6400, DiskonSaldo: 1200}
+	if got := a.diskonUntukItem(mepet); got != 99 {
+		t.Errorf("override mepet = %d, ingin 99 (margin 100 - 1)", got)
+	}
+
+	if got := a.diskonUntukItem(nil); got != 0 {
+		t.Errorf("item nil = %d, ingin 0", got)
+	}
+}
+
+// Toggle pembayaran saldo: default aktif, "0" = nonaktif.
+func TestPanwalletAktifToggle(t *testing.T) {
+	store, err := db.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	a := &API{store: store}
+
+	if !a.panwalletAktif() {
+		t.Error("default harus aktif")
+	}
+	_ = store.SetSetting(settingPanwalletAktif, "0")
+	if a.panwalletAktif() {
+		t.Error("setting 0 harus nonaktif")
+	}
+	_ = store.SetSetting(settingPanwalletAktif, "1")
+	if !a.panwalletAktif() {
+		t.Error("setting 1 harus aktif")
+	}
+}
+
+// Minimal top-up bisa diatur dari panel; invalid/kosong = default 25.000.
+func TestMinTopupSetting(t *testing.T) {
+	store, err := db.Open(t.TempDir() + "/t.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	a := &API{store: store}
+
+	if got := a.minTopup(); got != minTopupPanwallet {
+		t.Errorf("default = %d, ingin %d", got, minTopupPanwallet)
+	}
+	_ = store.SetSetting(settingPanwalletMinTopup, "50000")
+	if got := a.minTopup(); got != 50000 {
+		t.Errorf("setting = %d, ingin 50000", got)
+	}
+	_ = store.SetSetting(settingPanwalletMinTopup, "abc")
+	if got := a.minTopup(); got != minTopupPanwallet {
+		t.Errorf("invalid = %d, ingin default %d", got, minTopupPanwallet)
+	}
+}

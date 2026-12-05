@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS catalog (
     operator TEXT,                          -- provider paket (guard nomor user)
     harga_max INTEGER NOT NULL DEFAULT 0,   -- modal, guard harga naik
     harga_jual INTEGER NOT NULL DEFAULT 0,  -- harga ke pelanggan
+    diskon_saldo INTEGER NOT NULL DEFAULT 0, -- override diskon bayar saldo per item (0 = pakai global)
     aktif INTEGER NOT NULL DEFAULT 1
 );
 

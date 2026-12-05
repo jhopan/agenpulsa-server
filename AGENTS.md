@@ -108,8 +108,11 @@ Server hanya klien: resolve identitas → cek saldo → `hold` → `capture`/`re
 
 - Env (bootstrap): `PANWALLET_URL`, `PANWALLET_TOKEN` (token produk `agenpulsa`),
   `PANWALLET_BOT` (username bot saldo, default `panwalletbot`).
-  Setelah jalan, semuanya dibaca LIVE dari settings DB: `panwallet_url`,
-  `panwallet_token`, `panwallet_bot`, `diskon_saldo`.
+  Setelah jalan, semua dibaca LIVE dari settings DB (panel → Pengaturan → **Saldo
+  PanWallet**): `panwallet_url`, `panwallet_token`, `panwallet_bot`,
+  `panwallet_aktif` ("1"/"0"), `panwallet_min_topup`, `diskon_saldo` (global).
+  Diskon per item: kolom `catalog.diskon_saldo` (0 = pakai global).
+  Tombol **Test koneksi** memanggil `GET /api/v1/panwallet/check` (healthz + token).
 - Identitas: `client_id` AgenPulsa (`tg:<chat_id>` / `wa:<jid>`) dipetakan ke
   provider PanWallet; `POST /v1/identity/resolve` mengembalikan
   `wallet_user_id` + `public_id` (telegram otomatis dibuatkan wallet).
