@@ -106,7 +106,7 @@ label{font-size:13px;color:#344054;font-weight:700;display:block;margin:12px 0 4
 <div class="kv"><span>Nama akun</span><b id="akNama">-</b></div>
 <div class="kv"><span>Saldo</span><b id="akSaldo">-</b></div>
 <div class="kv"><span>Umur cookies</span><b id="akCookie">-</b></div>
-<div class="kv"><span>Expire cookies</span><b id="akExpire">-</b></div>
+<div class="kv"><span>Batas pakai cookies</span><b id="akExpire">-</b></div>
 <div class="kv"><span>Jar cookie</span><b id="akProfile" style="font-size:12px">-</b></div>
 <div id="akMasalah" style="display:none;color:#b42318;background:#fee4e2;padding:10px 14px;border-radius:8px;margin-top:12px;font-size:13px"></div>
 <div id="akCookieWarn" style="display:none;color:#8a6d00;background:#fff3cd;padding:10px 14px;border-radius:8px;margin-top:12px;font-size:13px"></div>
@@ -368,8 +368,9 @@ label{font-size:13px;color:#344054;font-weight:700;display:block;margin:12px 0 4
 <p><small>Notif <b>lengkap</b> (nomor, ref, modal, profit) hanya dikirim ke chat ID di whitelist di atas. Kalau bot ini masuk grup lain, chat itu tidak akan menerima notif.</small></p>
 <div class="grid2">
 <div><label>Ulang notif saldo tiap (jam)</label><input id="sSaldoNotifJam" type="number" min="1" max="72" step="1" style="width:100%" placeholder="1"></div>
-<div></div>
+<div><label>Reminder cookies: H- berapa hari <small>0 = mati</small></label><input id="sCookieIngat" type="number" min="0" max="30" step="1" style="width:100%" placeholder="7"></div>
 </div>
+<p><small>Cookies isipulsa dianggap berlaku 30 hari sejak inject terakhir. Reminder Telegram dikirim saat sisa hari ≤ angka di atas (default 7), maksimal 1x/hari.</small></p>
 </div>
 <div class="card">
 <h2>Alamat Server &amp; Webhook <span class="badge">salin sekali klik</span></h2>
@@ -835,13 +836,15 @@ async function cekAkun(){
       exp.textContent='belum ada cookie di profile';
       exp.style.color='#b42318';
     }
-    // warning: expired <7 hari (prioritas) atau umur >=3 hari
-    if(a.expire_unix && a.sisa_hari<=7){
-      warn.textContent='⏳ Cookies isipulsa EXPIRE '+a.expire_wib+' (tinggal '+a.sisa_hari+' hari). '
-        +'Inject cookies baru sekarang (export Cookie-Editor → kolom di bawah) - kalau expired, order akan GAGAL.';
+    // warning: hanya saat sisa hari <= setting "ingat_hari" (0 = reminder mati)
+    const ingat=a.ingat_hari||0;
+    if(a.expire_unix && a.sisa_hari<=0){
+      warn.textContent='⚠️ Cookies isipulsa sudah LEWAT batas pakai ('+a.expire_wib+' WIB, kebijakan 30 hari). '
+        +'Inject cookies baru SEKARANG (export Cookie-Editor → kolom di bawah) — order bisa GAGAL.';
       warn.style.display='block';
-    } else if(a.cookie_reminder){
-      warn.textContent='⚠️ Cookies sudah '+Math.floor(a.cookie_umur_jam/24)+' hari. Sesi isipulsa bisa mati mendadak - inject cookies baru (export Cookie-Editor → kolom di bawah).';
+    } else if(a.expire_unix && ingat>0 && a.sisa_hari<=ingat){
+      warn.textContent='⏳ Sisa '+a.sisa_hari+' hari sebelum cookies isipulsa sebaiknya diganti (batas '+a.expire_wib+' WIB). '
+        +'Inject cookies baru (export Cookie-Editor → kolom di bawah). Ingatkan H-'+ingat+' hari bisa diubah di Pengaturan.';
       warn.style.display='block';
     } else warn.style.display='none';
     const m=$('akMasalah');
@@ -917,6 +920,7 @@ async function loadSet(){
     $('sSaldoMin').value=s.saldo_min||'20000';
     $('sSaldoInt').value=s.saldo_interval_menit||'30';
     $('sSaldoNotifJam').value=s.saldo_notif_jam||'1';
+    $('sCookieIngat').value=(s.cookie_ingat_hari===undefined||s.cookie_ingat_hari==='')?'7':s.cookie_ingat_hari;
     $('sPubToken').value=s.bot_public_token||'';
     $('sPubChat').value=s.bot_public_chat_id||'';
     $('sPubStatus').value=s.notif_public_status||'success';
@@ -1100,6 +1104,7 @@ async function simpanSet(){
     if($('sSaldoMin').value)body.saldo_min=$('sSaldoMin').value.trim();
     if($('sSaldoInt').value)body.saldo_interval_menit=$('sSaldoInt').value.trim();
     if($('sSaldoNotifJam').value)body.saldo_notif_jam=$('sSaldoNotifJam').value.trim();
+    body.cookie_ingat_hari=$('sCookieIngat').value.trim(); // kosong = default 7, 0 = mati
     body.bot_public_token=$('sPubToken').value.trim();
     body.bot_public_chat_id=$('sPubChat').value.trim();
     body.notif_public_status=$('sPubStatus').value.trim();

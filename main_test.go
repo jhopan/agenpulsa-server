@@ -1158,21 +1158,27 @@ func TestNotifCookieExpiryInvalid(t *testing.T) {
 		t.Error("format rusak -> harus boleh (mending spam daripada diam)")
 	}
 
-	// --- expired: hanya <= 7 hari, max 1x/hari ---
-	if api.BolehNotifExpiryForTest(30, false) {
+	// --- reminder inject: hanya kalau sisa <= setting "ingat_hari", max 1x/hari ---
+	if api.BolehNotifReminderForTest(api.CookieIngatDefaultForTest(), 30, false) {
 		t.Error("30 hari lagi -> jangan notif")
 	}
-	if api.BolehNotifExpiryForTest(8, false) {
-		t.Error("8 hari lagi -> masih di luar ambang 7 hari")
+	if api.BolehNotifReminderForTest(7, 8, false) {
+		t.Error("8 hari lagi -> masih di luar ambang H-7")
 	}
-	if !api.BolehNotifExpiryForTest(7, false) {
-		t.Error("tepat 7 hari -> harus notif")
+	if !api.BolehNotifReminderForTest(7, 7, false) {
+		t.Error("tepat H-7 -> harus notif")
 	}
-	if !api.BolehNotifExpiryForTest(0, false) {
-		t.Error("hari ini expired -> harus notif")
+	if !api.BolehNotifReminderForTest(7, 0, false) {
+		t.Error("sudah lewat batas -> harus notif")
 	}
-	if api.BolehNotifExpiryForTest(3, true) {
+	if api.BolehNotifReminderForTest(7, 3, true) {
 		t.Error("sudah notif hari ini -> jangan notif lagi (1x/hari)")
+	}
+	if api.BolehNotifReminderForTest(0, 1, false) {
+		t.Error("ingat_hari=0 -> reminder harus MATI")
+	}
+	if !api.BolehNotifReminderForTest(14, 10, false) {
+		t.Error("ingat_hari 14 & sisa 10 -> harus notif (bisa diatur)")
 	}
 }
 

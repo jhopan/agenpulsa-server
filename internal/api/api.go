@@ -274,51 +274,27 @@ func (a *API) terimaPembayaran(o *db.Order, total int64) {
 	a.eng.Wake()
 }
 
-// StartCookieReminder loop per 30 menit: kalau umur cookies >= 3 hari, catat
-// peringatan (log) MAKS 1x per hari — key notif = tanggal WIB. Bot Telegram
-// yang baca & kirim notif ke admin. Reset otomatis saat inject cookies baru.
-func (a *API) StartCookieReminder() {
-	go func() {
-		for {
-			a.cookieReminderTick()
-			time.Sleep(30 * time.Minute)
-		}
-	}()
-}
-
-func (a *API) cookieReminderTick() {
-	umur := a.cookieUmurJam()
-	if umur < cookieReminderJam {
-		return
-	}
-	hari := int(umur / 24)
-	hariIni := db.NowWIB().Format("2006-01-02")
-	if a.store.GetSetting("cookie_notif_sent", "") == hariIni {
-		return // sudah dikirim hari ini — jangan spam
-	}
-	pesan := fmt.Sprintf(
-		"Cookies isipulsa sudah %d hari (umur >= 3 hari). Inject cookies baru di web admin -> Akun Login supaya sesi gak mati mendadak.",
-		hari)
-	log.Printf("[COOKIE REMINDER] %s", pesan)
-	_ = a.store.SetSetting("cookie_notif_sent", hariIni)
-	a.TgNotify("🍪 *Reminder Cookies*\n\n" + pesan)
-}
-
 // cookieStatus status reminder cookies untuk bot Telegram (poll).
+//
+// Reminder = sisa hari <= setting `cookie_ingat_hari` (default 7, 0 = mati).
+// Bot hanya mengirim kalau server belum mengirim hari ini (cookie_notif_sent).
 func (a *API) cookieStatus(w http.ResponseWriter, r *http.Request) {
 	umur := a.cookieUmurJam()
 	sudahKirim := a.store.GetSetting("cookie_notif_sent", "") == db.NowWIB().Format("2006-01-02")
 	extra := a.cookieStatusExtra()
+	reminder := extra.IngatHari > 0 && extra.BatasUnix > 0 && extra.SisaHari <= extra.IngatHari
 	writeJSON(w, 200, map[string]any{
 		"umur_jam":               umur,
 		"umur_hari":              int(umur / 24),
-		"reminder":               umur >= cookieReminderJam,
+		"reminder":               reminder,
 		"sudah_dikirim_hari_ini": sudahKirim,
+		"ingat_hari":             extra.IngatHari,
 		"pesan":                  a.cookiePesan(umur),
-		"expire_unix":            extra.ExpireUnix,
-		"expire_wib":             extra.ExpireWIB,
+		"expire_unix":            extra.BatasUnix,
+		"expire_wib":             extra.BatasWIB,
 		"sisa_hari":              extra.SisaHari,
 		"jumlah_cookie":          extra.JumlahCookie,
+		"cookies_updated_at":     extra.UpdatedAt,
 	})
 }
 

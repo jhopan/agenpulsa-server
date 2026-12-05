@@ -24,16 +24,14 @@ type akunStatus struct {
 	Username   string `json:"username"`
 	WinOpen    bool   `json:"window_login_open"`
 	// umur cookies sejak inject terakhir + flag reminder (>= 3 hari).
-	CookieUmurJam  float64 `json:"cookie_umur_jam"`
-	CookieReminder bool    `json:"cookie_reminder"`
+	CookieUmurJam   float64 `json:"cookie_umur_jam"`
+	CookieIngatHari int     `json:"ingat_hari"` // H- berapa hari reminder (0 = mati)
 	// masa berlaku cookie dari jar (lebih akurat dari umur inject).
 	ExpireUnix   int64  `json:"expire_unix"`
 	ExpireWIB    string `json:"expire_wib"`
 	SisaHari     int    `json:"sisa_hari"`
 	JumlahCookie int    `json:"jumlah_cookie"`
 }
-
-const cookieReminderJam = 72.0 // 3 hari
 
 // cookieUmurJam hitung umur cookies dari settings.cookies_updated_at.
 // Return -1 kalau belum pernah inject / sudah direset.
@@ -52,16 +50,16 @@ func (a *API) cookieUmurJam() float64 {
 // account: status login isipulsa + info akun.
 func (a *API) account(w http.ResponseWriter, r *http.Request) {
 	umur := a.cookieUmurJam()
-	st := akunStatus{
-		Saldo:          "-",
-		CookieFile:     a.eng.CookieFile(),
-		Username:       a.store.GetSetting("isipulsa_username", "-"),
-		CookieUmurJam:  umur,
-		CookieReminder: umur >= cookieReminderJam,
-	}
 	extra := a.cookieStatusExtra()
-	st.ExpireUnix = extra.ExpireUnix
-	st.ExpireWIB = extra.ExpireWIB
+	st := akunStatus{
+		Saldo:           "-",
+		CookieFile:      a.eng.CookieFile(),
+		Username:        a.store.GetSetting("isipulsa_username", "-"),
+		CookieUmurJam:   umur,
+		CookieIngatHari: extra.IngatHari,
+	}
+	st.ExpireUnix = extra.BatasUnix
+	st.ExpireWIB = extra.BatasWIB
 	st.SisaHari = extra.SisaHari
 	st.JumlahCookie = extra.JumlahCookie
 	login, saldo, _, err := a.eng.IsipCekStatusDetail()
@@ -161,6 +159,7 @@ var settingKeys = map[string]bool{
 	// dan potongan harga kalau pelanggan bayar pakai saldo (0 = diskon mati).
 	"panwallet_url":       true,
 	"panwallet_token":     true,
+	"cookie_ingat_hari":   true, // H- berapa hari reminder inject cookies (0 = mati)
 	"panwallet_bot":       true, // username bot Telegram PanWallet (satu-satunya tempat top-up)
 	"panwallet_aktif":     true, // "1"/"0" — matikan pembayaran saldo tanpa hapus config
 	"panwallet_min_topup": true, // info minimal top-up ke pelanggan (Rp)
