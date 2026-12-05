@@ -26,6 +26,19 @@ func IsMaintenance(now time.Time) bool {
 	return m >= maintStart || m < maintEnd
 }
 
+// IsMaintenanceBuffer: true kalau sekarang di window rekap ATAU dalam
+// `bufferMenit` menit sebelum window mulai (WIB). Dipakai guard API: order
+// manual yang masuk dekat rekap dijadwalkan otomatis, bukan dibatalkan setelah
+// dibayar.
+func IsMaintenanceBuffer(now time.Time, bufferMenit int) bool {
+	if IsMaintenance(now) {
+		return true
+	}
+	wib := now.In(db.WIBLoc())
+	m := wib.Hour()*60 + wib.Minute()
+	return m >= maintStart-bufferMenit && m < maintStart
+}
+
 func MaintenanceMessage() string {
 	return "ORDER DIBATALKAN: transaksi ditutup untuk rekap dan pembukuan pukul 23:40-00:35 WIB. Silakan ulangi setelah 00:35 WIB."
 }

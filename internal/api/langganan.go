@@ -103,7 +103,7 @@ func (a *API) langgananBaru(w http.ResponseWriter, r *http.Request) {
 		HargaJual:   it.HargaJual,
 		Status:      "pending_payment",
 		InvoiceID:   inv.ID,
-		ExpiresAt:   inv.ExpiresAt, // deadline bayar (unix) — expire lokal 5 menit
+		ExpiresAt:   inv.ExpiresAt,                                  // deadline bayar (unix) — expire lokal 5 menit
 		ClientID:    langgananClientID(req.ClientID, a.clientID(r)), // identitas user (limit order aktif)
 		Sumber:      "langganan",
 		ChatID:      req.ChatID,
@@ -128,6 +128,10 @@ func (a *API) langgananBaru(w http.ResponseWriter, r *http.Request) {
 
 // langgananAktifkan: dipanggil dari paypan webhook saat payment.paid untuk
 // order sumber "langganan" -> buat schedule dari detail di pesan order.
+// isLanggananSumber: order asli dari pembelian terjadwal customer (bukan
+// order manual yang dijadwalkan otomatis karena jam rekap).
+func isLanggananSumber(o *db.Order) bool { return o.Sumber == "langganan" }
+
 func (a *API) langgananAktifkan(o *db.Order) error {
 	// parse detail jadwal dari pesan: jadwal: {"tipe":...,"jam":...}
 	var detail map[string]string
@@ -139,9 +143,13 @@ func (a *API) langgananAktifkan(o *db.Order) error {
 		return errLanggananDetail
 	}
 	interval, _ := strconv.Atoi(detail["interval_hari"])
+	label := "LANGGANAN " + o.Nomor + " (" + o.Ref + ")"
+	if !isLanggananSumber(o) {
+		label = "JADWAL REKAP " + o.Nomor + " (" + o.Ref + ")"
+	}
 	sc := &db.Schedule{
 		Tipe:      detail["tipe"],
-		Label:     "LANGGANAN " + o.Nomor + " (" + o.Ref + ")",
+		Label:     label,
 		CatalogID: o.CatalogID,
 		Nomor:     o.Nomor,
 		Jam:       detail["jam"],
@@ -158,8 +166,11 @@ func (a *API) langgananAktifkan(o *db.Order) error {
 	if err != nil {
 		return err
 	}
-	_ = a.store.UpdateOrderStatus(o.ID, "scheduled",
-		"langganan aktif - jadwal "+detail["tipe"]+" @ "+detail["jam"]+" WIB", "")
+	pesanStatus := "langganan aktif - jadwal " + detail["tipe"] + " @ " + detail["jam"] + " WIB"
+	if !isLanggananSumber(o) {
+		pesanStatus = "dijadwalkan otomatis (jam rekap) — paket diisi " + detail["jam"] + " WIB"
+	}
+	_ = a.store.UpdateOrderStatus(o.ID, "scheduled", pesanStatus, "")
 	return nil
 }
 

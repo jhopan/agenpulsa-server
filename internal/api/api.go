@@ -247,7 +247,7 @@ func (a *API) reconcileOnce() {
 // terimaPembayaran proses order yang dibayar (dari webhook ATAU reconcile).
 // Langganan -> buat jadwal sekali-jalan; lainnya -> queue untuk dibeli.
 func (a *API) terimaPembayaran(o *db.Order, total int64) {
-	if o.Sumber == "langganan" {
+	if o.Sumber == "langganan" || hasJadwalDetail(o.Pesan) {
 		if err := a.langgananAktifkan(o); err != nil {
 			_ = a.store.UpdateOrderStatus(o.ID, "pending_payment",
 				"paid tapi gagal buat jadwal: "+err.Error()+" - butuh cek manual", "")
@@ -586,6 +586,9 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Jam rekap/10 menit sebelumnya: order manual langsung dijadwalkan 00:37
+	// WIB (worker akan membatalkannya kalau diantre di window rekap).
+	jadwalRekap := pakaiJadwalRekap(apiNow())
 	o, err := a.buildOrder(req, "api", a.clientID(r))
 	if err != nil {
 		jsonErr(w, 400, err.Error())
@@ -593,6 +596,10 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.Ref == "" {
 		o.Ref = "api-" + randomHex(8)
+	}
+	if jadwalRekap {
+		a.jadwalkanOrderRekap(w, o)
+		return
 	}
 	if err := a.eng.Enqueue(o); err != nil {
 		jsonErr(w, 500, err.Error())
@@ -624,6 +631,14 @@ func (a *API) createPending(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// Jam rekap: order manual tetap boleh BAYAR sekarang, tapi otomatis
+	// dijadwalkan 00:37 WIB (biar tidak dibatalkan worker setelah dibayar).
+	nowWIB := apiNow()
+	jadwalRekap := pakaiJadwalRekap(nowWIB)
+	jadwalDetail, jadwalInfo := "", map[string]string{}
+	if jadwalRekap {
+		jadwalDetail, jadwalInfo = jadwalRekapDetail(nowWIB)
+	}
 	o, err := a.buildOrder(req, "paypan", a.clientID(r))
 	if req.ClientID != "" {
 		o.ClientID = req.ClientID
@@ -646,12 +661,13 @@ func (a *API) createPending(w http.ResponseWriter, r *http.Request) {
 	o.InvoiceID = inv.ID
 	o.ExpiresAt = inv.ExpiresAt // deadline bayar (unix) — expire lokal 5 menit
 	o.Status = "pending_payment"
+	o.Pesan = jadwalDetail // kosong kalau bukan jam rekap
 	if err := a.eng.Enqueue(o); err != nil { // simpan row (status pending, worker skip)
 		jsonErr(w, 500, err.Error())
 		return
 	}
 	fresh, _ := a.store.GetOrderByRef(o.Ref)
-	writeJSON(w, 202, map[string]any{
+	resp := map[string]any{
 		"ref":        fresh.Ref,
 		"status":     fresh.Status,
 		"invoice_id": inv.ID,
@@ -660,7 +676,18 @@ func (a *API) createPending(w http.ResponseWriter, r *http.Request) {
 		"qr_url":     inv.QRURL,
 		"expires_at": inv.ExpiresAt,
 		"pesan":      "bayar QRIS total " + strconv.FormatInt(inv.Total, 10) + " — order jalan otomatis setelah paid",
-	})
+	}
+	if jadwalRekap {
+		resp["maintenance"] = true
+		resp["jadwal"] = map[string]string{
+			"tanggal": jadwalInfo["tanggal"],
+			"jam":     jadwalInfo["jam"],
+			"wib":     jadwalInfo["wib"],
+		}
+		resp["pesan"] = jadwalInfo["pesan"] + " Bayar sekarang: " +
+			strconv.FormatInt(inv.Total, 10) + " (QRIS)."
+	}
+	writeJSON(w, 202, resp)
 }
 
 func (a *API) getOrder(w http.ResponseWriter, r *http.Request) {

@@ -1207,3 +1207,104 @@ func TestLooksLikeLoginProblem(t *testing.T) {
 		}
 	}
 }
+
+// TestOrderJamRekapDijadwalkan: order manual (client & admin) yang masuk di jam
+// rekap otomatis DIJADWALKAN ke 00:37 WIB (2 menit setelah rekap) — bukan
+// diantre (worker akan membatalkannya) dan bukan ditolak.
+func TestOrderJamRekapDijadwalkan(t *testing.T) {
+	srv, store, _ := newTestServer(t)
+	defer srv.Close()
+
+	it := db.CatalogItem{Label: "T", Tab: "Paket Kuota", Voucher: "1", HargaMax: 1000, HargaJual: 2000, Aktif: true}
+	id, err := store.UpsertCatalog(&it)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := loginAdmin(t, srv)
+
+	// kunci jam ke 23:45 WIB (window rekap; buffer 10 menit mulai 23:30)
+	api.SetNowForTest(func() time.Time { return time.Date(2026, 12, 4, 23, 45, 0, 0, db.WIBLoc()) })
+	t.Cleanup(func() { api.SetNowForTest(nil) })
+
+	post := func(path, body string) map[string]any {
+		t.Helper()
+		req, err := http.NewRequest("POST", srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(login)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 202 {
+			b, _ := io.ReadAll(res.Body)
+			t.Fatalf("%s harus 202, dapat %d: %s", path, res.StatusCode, b)
+		}
+		var out map[string]any
+		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	// 1) order client (tanpa bayar) -> scheduled + jadwal 00:37
+	out := post("/api/v1/orders", fmt.Sprintf(`{"catalog_id":%d,"nomor":"081234567890"}`, id))
+	if out["status"] != "scheduled" {
+		t.Errorf("status = %v, mau scheduled", out["status"])
+	}
+	if out["maintenance"] != true {
+		t.Errorf("maintenance = %v, mau true", out["maintenance"])
+	}
+	jadwal, _ := out["jadwal"].(map[string]any)
+	if jadwal["tanggal"] != "05/12/2026" || jadwal["jam"] != "00:37" {
+		t.Errorf("jadwal salah: %v", jadwal)
+	}
+	if pesan, _ := out["pesan"].(string); !strings.Contains(pesan, "00:37 WIB") {
+		t.Errorf("pesan harus sebut 00:37 WIB: %q", pesan)
+	}
+
+	// 2) jadwal dibuat + order tercatat scheduled (tidak masuk queue)
+	scheds, err := store.ListSchedules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(scheds) != 1 || scheds[0].Jam != "05/12/2026 00:37" {
+		t.Fatalf("schedule salah: %+v", scheds)
+	}
+	if !strings.HasPrefix(scheds[0].Label, "JADWAL REKAP") {
+		t.Errorf("label schedule = %q, mau prefix JADWAL REKAP", scheds[0].Label)
+	}
+	sched, err := store.ListOrders("scheduled", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sched) != 1 || !strings.Contains(sched[0].Pesan, "00:37 WIB") {
+		t.Fatalf("order scheduled salah (pesan ke customer harus sebut 00:37 WIB): %+v", sched[0])
+	}
+	queued, _ := store.ListOrders("queued", 10)
+	if len(queued) != 0 {
+		t.Errorf("tidak boleh ada order queued saat rekap: %+v", queued)
+	}
+
+	// 3) pembelian manual admin juga dijadwalkan
+	out = post("/api/v1/beli", fmt.Sprintf(`{"catalog_id":%d,"nomor":"081234567891"}`, id))
+	if out["status"] != "scheduled" {
+		t.Errorf("beli manual status = %v, mau scheduled", out["status"])
+	}
+	if scheds, _ := store.ListSchedules(); len(scheds) != 2 {
+		t.Errorf("jadwal jadi %d, mau 2", len(scheds))
+	}
+
+	// 4) di luar jam rekap (siang) -> tetap queued seperti biasa
+	api.SetNowForTest(func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, db.WIBLoc()) })
+	out = post("/api/v1/orders", fmt.Sprintf(`{"catalog_id":%d,"nomor":"081234567892"}`, id))
+	if out["status"] != "queued" {
+		t.Errorf("siang: status = %v, mau queued", out["status"])
+	}
+	if scheds, _ := store.ListSchedules(); len(scheds) != 2 {
+		t.Errorf("siang tidak boleh tambah jadwal: %d", len(scheds))
+	}
+}

@@ -23,6 +23,7 @@ type beliReq struct {
 // beliManual: order dari web admin — LANGSUNG BUY (queued), pakai deposit isipulsa.
 // Hanya USER (bot WA / web publik) yang lewat QRIS paypan (pending_payment -> bayar).
 func (a *API) beliManual(w http.ResponseWriter, r *http.Request) {
+	jadwalRekap := pakaiJadwalRekap(apiNow())
 	var req beliReq
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
 		jsonErr(w, 400, "json tidak valid")
@@ -55,6 +56,11 @@ func (a *API) beliManual(w http.ResponseWriter, r *http.Request) {
 	}
 	if o.Ref == "" {
 		o.Ref = "adm-" + randomHex(8)
+	}
+	if jadwalRekap {
+		// Jam rekap: jangan antre (worker akan membatalkannya) -> jadwalkan 00:37.
+		a.jadwalkanOrderRekap(w, o)
+		return
 	}
 	if err := a.eng.Enqueue(o); err != nil {
 		jsonErr(w, 500, err.Error())
@@ -122,6 +128,9 @@ func validJadwal(req *jadwalReq) error {
 		}
 	default:
 		return fmt.Errorf("tipe harus harian|sekali|interval")
+	}
+	if jamDiMaintenance(req.Jam) {
+		return fmt.Errorf("jam 23:40-00:35 WIB ditutup untuk rekap — pilih 00:37 WIB atau jam lain")
 	}
 	return nil
 }

@@ -101,7 +101,7 @@ Order gagal setelah bayar (maintenance/saldo agen habis): status failed + pesan 
 
 ## Guard bawaan
 
-- Maintenance 23:40-00:35 WIB: order di periode itu → `cancelled` + pesan.
+- **Maintenance 23:40-00:35 WIB**: order manual (client/admin) yang masuk window itu — atau 10 menit sebelumnya (≥23:30) — otomatis **dijadwalkan ke 00:37 WIB** (QRIS tetap boleh dibayar sekarang; `Pesan` order berisi `jadwal: {...}` → webhook membuat schedule, bukan queue). Worker tetap `cancelled` + pesan sebagai jaring terakhir kalau ada order yang nyangkut di window. Jadwal (harian/interval/sekali) tidak boleh jatuh di 23:40-00:35 — ditolak `validJadwal`.
 - Harga naik: bila harga real-time > `harga_max` katalog → order batal.
 - Login habis: order gagal dengan pesan jelas; cek `GET /api/v1/status`.
 - Nomor dinormalisasi (`62 877-` → `0877...`) sebelum masuk order.
