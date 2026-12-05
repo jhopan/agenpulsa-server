@@ -23,10 +23,13 @@ CREATE TABLE IF NOT EXISTS orders (
     pesan TEXT,
     invoice_id TEXT,                        -- id invoice paypan (pending_payment)
     expires_at INTEGER NOT NULL DEFAULT 0, -- unix deadline bayar invoice (0 = tak terbatas)
-    sumber TEXT NOT NULL DEFAULT 'api',     -- api|telegram|wa|paypan|admin|scheduler
+    sumber TEXT NOT NULL DEFAULT 'api',     -- api|telegram|wa|paypan|saldo|admin|scheduler
     client_id TEXT,                          -- identitas user (tg:<chat_id> / wa:<jid>) - limit order aktif
     chat_id TEXT,                           -- untuk callback ke client
     callback_url TEXT,
+    diskon INTEGER NOT NULL DEFAULT 0,       -- potongan harga (bayar saldo PanWallet)
+    hold_id TEXT,                            -- id hold PanWallet (kosong = bukan bayar saldo)
+    hold_done INTEGER NOT NULL DEFAULT 0,    -- 1 = hold sudah di-capture/release
     created_at TEXT NOT NULL,               -- WIB ISO
     updated_at TEXT NOT NULL
 );

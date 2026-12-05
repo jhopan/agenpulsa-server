@@ -137,6 +137,9 @@ type Order struct {
 	ClientID    string `json:"client_id"` // identitas user (tg:<chat_id> / wa:<jid>) - limit order aktif
 	ChatID      string `json:"chat_id"`
 	CallbackURL string `json:"callback_url"`
+	Diskon      int64  `json:"diskon"`    // potongan harga karena bayar saldo
+	HoldID      string `json:"hold_id"`   // hold PanWallet (kosong = bukan bayar saldo)
+	HoldDone    bool   `json:"hold_done"` // hold sudah di-capture/release
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
 }
@@ -151,15 +154,18 @@ func (o *Order) DeadlineUnix() int64 {
 	return created.Add(5 * time.Minute).Unix()
 }
 
-const orderCols = "id,COALESCE(ref,''),COALESCE(nomor,''),COALESCE(catalog_id,0),label,modal,harga_jual,status,COALESCE(order_id_isipulsa,''),COALESCE(pesan,''),COALESCE(invoice_id,''),COALESCE(expires_at,0),sumber,COALESCE(client_id,''),COALESCE(chat_id,''),COALESCE(callback_url,''),created_at,updated_at"
+const orderCols = "id,COALESCE(ref,''),COALESCE(nomor,''),COALESCE(catalog_id,0),label,modal,harga_jual,status,COALESCE(order_id_isipulsa,''),COALESCE(pesan,''),COALESCE(invoice_id,''),COALESCE(expires_at,0),sumber,COALESCE(client_id,''),COALESCE(chat_id,''),COALESCE(callback_url,''),COALESCE(diskon,0),COALESCE(hold_id,''),COALESCE(hold_done,0),created_at,updated_at"
 
 func scanOrder(sc interface{ Scan(...any) error }) (*Order, error) {
 	var o Order
+	var holdDone int
 	err := sc.Scan(&o.ID, &o.Ref, &o.Nomor, &o.CatalogID, &o.Label, &o.Modal, &o.HargaJual, &o.Status,
-		&o.OrderIDIsip, &o.Pesan, &o.InvoiceID, &o.ExpiresAt, &o.Sumber, &o.ClientID, &o.ChatID, &o.CallbackURL, &o.CreatedAt, &o.UpdatedAt)
+		&o.OrderIDIsip, &o.Pesan, &o.InvoiceID, &o.ExpiresAt, &o.Sumber, &o.ClientID, &o.ChatID, &o.CallbackURL,
+		&o.Diskon, &o.HoldID, &holdDone, &o.CreatedAt, &o.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
+	o.HoldDone = holdDone == 1
 	return &o, nil
 }
 
@@ -172,13 +178,59 @@ func (s *Store) CreateOrder(o *Order) (int64, error) {
 	if o.CatalogID > 0 {
 		catalogID = o.CatalogID
 	}
-	r, err := s.DB.Exec(`INSERT INTO orders(ref,nomor,catalog_id,label,modal,harga_jual,status,order_id_isipulsa,pesan,invoice_id,expires_at,sumber,client_id,chat_id,callback_url,created_at,updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		o.Ref, o.Nomor, catalogID, o.Label, o.Modal, o.HargaJual, o.Status, o.OrderIDIsip, o.Pesan, o.InvoiceID, o.ExpiresAt, o.Sumber, o.ClientID, o.ChatID, o.CallbackURL, o.CreatedAt, o.UpdatedAt)
+	holdDone := 0
+	if o.HoldDone {
+		holdDone = 1
+	}
+	r, err := s.DB.Exec(`INSERT INTO orders(ref,nomor,catalog_id,label,modal,harga_jual,status,order_id_isipulsa,pesan,invoice_id,expires_at,sumber,client_id,chat_id,callback_url,diskon,hold_id,hold_done,created_at,updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		o.Ref, o.Nomor, catalogID, o.Label, o.Modal, o.HargaJual, o.Status, o.OrderIDIsip, o.Pesan, o.InvoiceID, o.ExpiresAt, o.Sumber, o.ClientID, o.ChatID, o.CallbackURL, o.Diskon, o.HoldID, holdDone, o.CreatedAt, o.UpdatedAt)
 	if err != nil {
 		return 0, err
 	}
 	return r.LastInsertId()
+}
+
+// SetOrderHold menyimpan id hold PanWallet ke order (pembayaran pakai saldo).
+func (s *Store) SetOrderHold(id int64, holdID string) error {
+	_, err := s.DB.Exec("UPDATE orders SET hold_id=?,updated_at=? WHERE id=?",
+		holdID, NowWIB().Format("2006-01-02 15:04:05"), id)
+	return err
+}
+
+// MarkHoldDone menandai hold order sudah dituntaskan (capture/release) di PanWallet.
+func (s *Store) MarkHoldDone(id int64) error {
+	_, err := s.DB.Exec("UPDATE orders SET hold_done=1,updated_at=? WHERE id=?",
+		NowWIB().Format("2006-01-02 15:04:05"), id)
+	return err
+}
+
+// OrdersPerluFinalisasi mencari order ber-saldo yang holdnya belum dituntaskan.
+//
+// Jaring pengaman: kalau proses mati tepat setelah status final ditulis tapi
+// sebelum PanWallet dipanggil, reconcile yang menuntaskannya.
+func (s *Store) OrdersPerluFinalisasi(limit int) ([]*Order, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.DB.Query("SELECT "+orderCols+` FROM orders
+		WHERE COALESCE(hold_id,'') <> '' AND COALESCE(hold_done,0)=0
+		  AND status IN ('success','failed','cancelled')
+		ORDER BY id LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []*Order
+	for rows.Next() {
+		o, err := scanOrder(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetOrder(id int64) (*Order, error) {

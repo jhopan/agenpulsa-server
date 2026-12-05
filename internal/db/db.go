@@ -55,6 +55,10 @@ func Open(path string) (*Store, error) {
 	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN expires_at INTEGER NOT NULL DEFAULT 0")
 	// client_id: identitas user untuk limit order aktif (3 per user).
 	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN client_id TEXT")
+	// diskon/hold_id/hold_done: pembayaran pakai saldo PanWallet.
+	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN diskon INTEGER NOT NULL DEFAULT 0")
+	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN hold_id TEXT")
+	_, _ = d.Exec("ALTER TABLE orders ADD COLUMN hold_done INTEGER NOT NULL DEFAULT 0")
 	// client_ip versi lama (dipakai limit IP sebelum ini) — dibuang.
 	_, _ = d.Exec("ALTER TABLE orders DROP COLUMN client_ip")
 	return &Store{DB: d, path: path}, nil

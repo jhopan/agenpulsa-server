@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -27,6 +28,8 @@ type API struct {
 	web      fs.FS
 	ppCfg    PaypanConfig
 	ppClient *PaypanClient
+	// pwClient: klien PanWallet (saldo pelanggan). Config live dari settings DB.
+	pwClient *PanwalletClient
 	// rate limit order (P6) + health (P7)
 	orderLimiter *rateLimiter
 	startedAt    time.Time
@@ -40,6 +43,7 @@ func New(store *db.Store, eng *engine.Engine, webFS embed.FS) *API {
 	cfg := PaypanConfig{Timeout: 30 * time.Second}
 	a := &API{
 		store: store, eng: eng, web: sub, ppCfg: cfg, ppClient: NewPaypanClient(cfg),
+		pwClient:     NewPanwalletClient(LoadPanwalletConfig()),
 		orderLimiter: newRateLimiter(10, 5*time.Minute), // 10 order / 5 menit / kunci
 		startedAt:    time.Now(),
 		version:      version.String(),
@@ -52,6 +56,11 @@ func New(store *db.Store, eng *engine.Engine, webFS embed.FS) *API {
 		if a.notifPublicStatus(status) {
 			a.TgNotifyPublic(formatOrderNotifPublic(&o, status, pesan))
 		}
+		// Order ber-saldo: hold harus dituntaskan sesuai hasil akhirnya
+		// (capture kalau sukses, release kalau gagal). Status dari argumen,
+		// bukan o.Status, karena salinan order belum ikut diperbarui.
+		o.Status = status
+		a.finalizeHold(&o)
 	}
 	// Cookie/sesi login invalid -> kabari admin SEKARANG (bukan nunggu
 	// monitor 60 menit). Dipanggil dari: monitor cookie, monitor saldo,
@@ -132,7 +141,7 @@ func (a *API) paypanInv(o *db.Order) *PaypanInvoice {
 //   - status "paid"         -> order diproses (bayar nyampe, webhook telat)
 //   - status "pending"      -> tungguin sebentar (bentrok notif 10 detik)
 //   - "unknown"/"expired"   -> expire; kalau "unknown" notif admin
-//                              (mungkin sudah dibayar -> perlu refund/buy manual)
+//     (mungkin sudah dibayar -> perlu refund/buy manual)
 func (a *API) expirePending(now time.Time) {
 	pending, err := a.store.ListOrders("pending_payment", 200)
 	if err != nil {
@@ -242,6 +251,11 @@ func (a *API) reconcileOnce() {
 		}
 		// pending / expired: biarkan — expired ditangani expirePending
 	}
+
+	// 3) Tuntaskan hold order ber-saldo yang belum selesai (capture/release).
+	//    Jaring pengaman: menangkap order cancelled oleh guard maintenance yang
+	//    tidak lewat notifier, dan proses yang mati tepat sebelum PanWallet dipanggil.
+	a.finalizeHoldTertunda()
 }
 
 // terimaPembayaran proses order yang dibayar (dari webhook ATAU reconcile).
@@ -308,7 +322,6 @@ func (a *API) cookieStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-
 func (a *API) Routes() http.Handler {
 	mux := http.NewServeMux()
 
@@ -339,10 +352,12 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/langganan", a.limitActiveOrder(a.langgananBaru))
 
 	mux.HandleFunc("GET /api/v1/status", a.auth(false, a.status))
+	// Saldo pelanggan di PanWallet + harga kalau bayar pakai saldo (bot: tombol pilihan bayar).
+	mux.HandleFunc("GET /api/v1/saldo", a.auth(false, a.panwalletSaldo))
 	mux.HandleFunc("GET /api/v1/report", a.auth(false, a.report))
 	mux.HandleFunc("GET /api/v1/maintenance", a.auth(false, a.maintenance))
 	mux.HandleFunc("GET /api/v1/cookie-status", a.auth(false, a.cookieStatus)) // bot TG poll
-	mux.HandleFunc("POST /api/v1/tes-bot", a.auth(true, a.tesBot))            // tes notif (admin)
+	mux.HandleFunc("POST /api/v1/tes-bot", a.auth(true, a.tesBot))             // tes notif (admin)
 
 	// Akun isipulsa + pengaturan (admin via session/API key, gate di handler).
 	mux.HandleFunc("GET /api/v1/account", a.auth(false, a.account))
@@ -518,6 +533,7 @@ type orderReq struct {
 	ChatID      string `json:"chat_id"`
 	CallbackURL string `json:"callback_url"`
 	ClientID    string `json:"client_id"` // identitas user: tg:<chat_id> / wa:<jid>
+	Bayar       string `json:"bayar"`     // "" (QRIS) atau "saldo" (saldo PanWallet)
 }
 
 func (a *API) buildOrder(req *orderReq, defaultSumber string, clientID string) (*db.Order, error) {
@@ -647,6 +663,55 @@ func (a *API) createPending(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 400, err.Error())
 		return
 	}
+	// Bayar pakai saldo PanWallet: saldo dikunci SEKARANG, lalu order langsung
+	// masuk antre — tanpa invoice QRIS dan tanpa deadline bayar.
+	if strings.EqualFold(strings.TrimSpace(req.Bayar), "saldo") {
+		if jadwalRekap {
+			// Hold saldo tidak boleh menginap sampai 00:37 -> sarankan jadwal.
+			saranJadwalResponse(w, nowWIB,
+				"Pembayaran saldo tidak bisa dijadwalkan otomatis saat jam rekap.")
+			return
+		}
+		o.Sumber = "saldo"
+		if err := a.saldoHold(o); err != nil {
+			// Saldo kurang: kirim angka + tautan top-up (bot PanWallet) supaya
+			// bot toko bisa menampilkan tombol, bukan cuma teks.
+			var kurang *SaldoKurangError
+			if errors.As(err, &kurang) {
+				writeJSON(w, 402, map[string]any{
+					"error":       err.Error(),
+					"butuh":       kurang.Butuh,
+					"tersedia":    kurang.Tersedia,
+					"kurang":      kurang.Butuh - kurang.Tersedia,
+					"topup_bot":   "@" + a.panwalletBotUsername(),
+					"topup_url":   a.panwalletBotURL(),
+					"min_topup":   minTopupPanwallet,
+					"topup_pesan": a.pesanTopup(kurang.Butuh - kurang.Tersedia),
+				})
+				return
+			}
+			jsonErr(w, 402, err.Error())
+			return
+		}
+		o.Status = "queued"
+		if err := a.eng.Enqueue(o); err != nil {
+			// Jangan tinggalkan saldo pelanggan terkunci gara-gara gagal simpan.
+			_ = a.pwClient.Release(a.store, o.HoldID, "release:"+o.Ref)
+			jsonErr(w, 500, err.Error())
+			return
+		}
+		fresh, _ := a.store.GetOrderByRef(o.Ref)
+		writeJSON(w, 202, map[string]any{
+			"ref":     fresh.Ref,
+			"status":  fresh.Status,
+			"hold_id": fresh.HoldID,
+			"total":   fresh.HargaJual,
+			"diskon":  fresh.Diskon,
+			"pesan":   "dibayar dari saldo — order jalan otomatis",
+		})
+		return
+	}
+
 	// Buat invoice QRIS paypan (sama dengan langgananBaru) — tanpa ini order
 	// pending_payment gak pernah punya invoice_id -> webhook/reconcile gak bisa match.
 	if o.HargaJual < 1000 {
@@ -661,7 +726,7 @@ func (a *API) createPending(w http.ResponseWriter, r *http.Request) {
 	o.InvoiceID = inv.ID
 	o.ExpiresAt = inv.ExpiresAt // deadline bayar (unix) — expire lokal 5 menit
 	o.Status = "pending_payment"
-	o.Pesan = jadwalDetail // kosong kalau bukan jam rekap
+	o.Pesan = jadwalDetail                   // kosong kalau bukan jam rekap
 	if err := a.eng.Enqueue(o); err != nil { // simpan row (status pending, worker skip)
 		jsonErr(w, 500, err.Error())
 		return
@@ -720,8 +785,9 @@ func (a *API) getOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 // hapusHistory: bersihkan order history (admin). Query:
-//   ?id=<order_id>  -> hapus satu order
-//   ?status=failed  -> hapus semua order berstatus itu (kosong = SEMUA)
+//
+//	?id=<order_id>  -> hapus satu order
+//	?status=failed  -> hapus semua order berstatus itu (kosong = SEMUA)
 func (a *API) hapusHistory(w http.ResponseWriter, r *http.Request) {
 	id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
 	status := strings.TrimSpace(r.URL.Query().Get("status"))

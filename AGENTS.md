@@ -26,6 +26,7 @@ Env:
 - `AP_PORT` (default 8081)
 - `AP_DB` (default data/agenpulsa.db)
 - `AP_COOKIES` (default `<dir AP_DB>/cookies.json`) — jar cookie isipulsa (JSON export Cookie-Editor, 0600)
+- `PANWALLET_URL` / `PANWALLET_TOKEN` / `PANWALLET_BOT` — saldo pelanggan (opsional; kosong = fitur saldo mati, order QRIS tetap jalan)
 
 Tanpa Chromium/CDP/Playwright: semua request isipulsa lewat `helper/isip_api.py` (Python + `requests`).
 
@@ -60,6 +61,7 @@ Header: `X-API-Key: <key>`
 | GET | `/api/v1/status` | login + saldo + WIB + flag maintenance |
 | GET | `/api/v1/report?days=1\|7\|30` | laporan sukses/gagal/modal/omzet/profit |
 | GET | `/api/v1/maintenance` | flag jam rekap 23:40-00:35 WIB |
+| GET | `/api/v1/saldo` | saldo PanWallet pelanggan (via `X-Client-Id`) + harga bayar saldo |
 | POST | `/api/v1/beli` | pembelian manual admin (QRIS paypan, admin session) |
 | GET/POST | `/api/v1/jadwal` | jadwal admin CRUD (harian/sekali/interval) |
 | POST/DELETE | `/api/v1/jadwal/{id}/toggle`, `/api/v1/jadwal/{id}` | toggle/hapus jadwal |
@@ -98,6 +100,28 @@ X-Paypan-Signature: hex(hmac_sha256(raw_body, webhook_secret))
 5. Invoice expired 5 menit tanpa bayar → order tetap pending_payment (bisa dibuat invoice baru).
 
 Order gagal setelah bayar (maintenance/saldo agen habis): status failed + pesan jelas; refund via admin Paypan (catatan administratif, transfer manual).
+
+## Saldo pelanggan (PanWallet)
+
+Saldo TIDAK disimpan di server ini — pemiliknya PanWallet (service terpisah).
+Server hanya klien: resolve identitas → cek saldo → `hold` → `capture`/`release`.
+
+- Env (bootstrap): `PANWALLET_URL`, `PANWALLET_TOKEN` (token produk `agenpulsa`),
+  `PANWALLET_BOT` (username bot saldo, default `panwalletbot`).
+  Setelah jalan, semuanya dibaca LIVE dari settings DB: `panwallet_url`,
+  `panwallet_token`, `panwallet_bot`, `diskon_saldo`.
+- Identitas: `client_id` AgenPulsa (`tg:<chat_id>` / `wa:<jid>`) dipetakan ke
+  provider PanWallet; `POST /v1/identity/resolve` mengembalikan
+  `wallet_user_id` + `public_id` (telegram otomatis dibuatkan wallet).
+- Bayar saldo: order dibuat dengan `bayar:"saldo"` → server `hold` dulu (saldo
+  kurang = order TIDAK dibuat, balas 402 + `kurang`/`butuh`/`tersedia`/`topup_url`),
+  lalu `capture` saat sukses / `release` saat gagal. `finalizeHold` idempoten
+  (kunci `capture:<ref>` / `release:<ref>`) + sapu bersih di reconcile.
+- Diskon saldo: `diskon_saldo` (rupiah, 0 = mati) — tidak pernah membuat harga
+  menyentuh modal (`hitungDiskon`).
+- **Top-up HANYA di bot Telegram PanWallet** (`panwallet_bot`, mis.
+  `@panwalletbot`). Server & bot toko TIDAK pernah membuat QRIS top-up; semua
+  pesan saldo-kurang menyertakan tautan `https://t.me/<bot>`.
 
 ## Guard bawaan
 

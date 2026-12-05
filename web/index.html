@@ -307,6 +307,18 @@ label{font-size:13px;color:#344054;font-weight:700;display:block;margin:12px 0 4
 <div><label>Paypan token (Bearer, scope order)</label><input id="sPaypanToken" style="width:100%" placeholder="pp_xxxxxxxx"></div>
 </div>
 <div class="grid2">
+<div><label>PanWallet URL (saldo pelanggan)</label><input id="sPanwalletUrl" style="width:100%" placeholder="http://127.0.0.1:8090"></div>
+<div><label>PanWallet token produk</label><input id="sPanwalletToken" style="width:100%" placeholder="pw_live_xxxxxxxx"></div>
+</div>
+<div class="grid2">
+<div><label>Bot Telegram PanWallet (top-up)</label><input id="sPanwalletBot" style="width:100%" placeholder="panwalletbot"></div>
+<div><small>Semua top-up saldo diarahkan ke bot ini (t.me/&lt;username&gt;). Bot toko tidak pernah membuat QRIS top-up sendiri.</small></div>
+</div>
+<div class="grid2">
+<div><label>Diskon bayar saldo (Rp) <small>0 = diskon mati</small></label><input id="sDiskonSaldo" style="width:100%" type="number" min="0" step="500" placeholder="1000"></div>
+<div><small>Pelanggan yang bayar pakai saldo PanWallet dapat potongan ini. Potongan tidak pernah membuat harga menyentuh modal.</small></div>
+</div>
+<div class="grid2">
 <div><label>Jar cookie isipulsa</label><input id="sProfile" style="width:100%" disabled></div>
 <div></div>
 </div>
@@ -877,6 +889,10 @@ async function loadSet(){
     $('sPaypanUrl').value=s.paypan_base_url||'';
     $('sPaypanToken').value=s.paypan_token||'';
     $('sPaypanToken').placeholder='pp_xxxxxxxx';
+    $('sPanwalletUrl').value=s.panwallet_url||'';
+    $('sPanwalletToken').value=s.panwallet_token||'';
+    $('sPanwalletBot').value=s.panwallet_bot||'';
+    $('sDiskonSaldo').value=s.diskon_saldo||'';
     $('sProfile').value=s.cookie_file||'';
     $('setNama').value=s.isipulsa_username||'';
     $('sBotAdmin').value=s.bot_admin_id||'';
@@ -1055,6 +1071,10 @@ async function simpanSet(){
     if($('sUrlTunnel').value.trim())body.server_url_tunnel=$('sUrlTunnel').value.trim().replace(/\/+$/,'');
     if($('sPaypanUrl').value.trim())body.paypan_base_url=$('sPaypanUrl').value.trim().replace(/\/+$/,'');
     if($('sPaypanToken').value.trim())body.paypan_token=$('sPaypanToken').value.trim();
+    if($('sPanwalletUrl').value.trim())body.panwallet_url=$('sPanwalletUrl').value.trim().replace(/\/+$/,'');
+    if($('sPanwalletToken').value.trim())body.panwallet_token=$('sPanwalletToken').value.trim();
+    if($('sPanwalletBot').value.trim())body.panwallet_bot=$('sPanwalletBot').value.trim().replace(/^@/,'');
+    body.diskon_saldo=$('sDiskonSaldo').value.trim(); // kosong/0 = diskon mati
     if($('sBotToken').value.trim())body.bot_tg_token=$('sBotToken').value.trim();
     if($('sBotAdmin').value.trim())body.bot_admin_id=$('sBotAdmin').value.trim();
     body.bot_admin_thread_id=$('sAdminThread').value.trim();

@@ -157,6 +157,12 @@ var settingKeys = map[string]bool{
 	"bot_public_chat_id":   true,
 	"bot_public_thread_id": true, // topik (message_thread_id) di supergroup forum
 	"notif_public_status":  true, // status mana yang dikirim ke channel publik (default: success)
+	// Saldo pelanggan via PanWallet (server yang sama): URL + token produk,
+	// dan potongan harga kalau pelanggan bayar pakai saldo (0 = diskon mati).
+	"panwallet_url":   true,
+	"panwallet_token": true,
+	"panwallet_bot":   true, // username bot Telegram PanWallet (satu-satunya tempat top-up)
+	"diskon_saldo":    true,
 }
 
 // tambahKey: buat/upsert API key client (admin only).
